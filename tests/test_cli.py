@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 
 from typer.testing import CliRunner
@@ -97,6 +99,40 @@ def test_cli_export_one_chat(tmp_path):
         assert "2024-01-15T09:12:00" in result.stdout
         assert result.stdout.index("First message") < result.stdout.index("أتفقنا [details]")
         assert "unrelated chat" not in result.stdout
+
+
+def test_cli_export_csv_header_order_and_quoting(tmp_path):
+    chat = tmp_path / "chat.txt"
+    chat.write_text(
+        '15/01/2024, 09:15 - Sara: Hello, "team"\n'
+        "second line, with comma\n"
+        "15/01/2024, 09:12 - Ahmed: First, message\n",
+        encoding="utf-8",
+    )
+    args = ["--db", str(tmp_path / "p.db")]
+    result = runner.invoke(app, [*args, "import", str(chat), "--chat", "Team"])
+    assert result.exit_code == 0, result.output
+
+    result = runner.invoke(app, [*args, "export", "--chat", "Team", "--format", "csv"])
+    assert result.exit_code == 0, result.output
+    assert result.stdout.startswith("timestamp,sender,text\n")
+    assert '"Hello, ""team""\nsecond line, with comma"' in result.stdout
+    rows = list(csv.reader(io.StringIO(result.stdout)))
+    assert rows[0] == ["timestamp", "sender", "text"]
+    assert [row[1] for row in rows[1:]] == ["Ahmed", "Sara"]
+    assert rows[1] == ["2024-01-15T09:12:00", "Ahmed", "First, message"]
+    assert rows[2][2] == 'Hello, "team"\nsecond line, with comma'
+
+    csv_out = tmp_path / "team.csv"
+    result = runner.invoke(
+        app,
+        [*args, "export", "--chat", "Team", "--format", "csv",
+         "--platform", "whatsapp", "-o", str(csv_out)],
+    )
+    assert result.exit_code == 0, result.output
+    assert "timestamp,sender,text" not in result.stdout
+    file_rows = list(csv.reader(io.StringIO(csv_out.read_text(encoding="utf-8"))))
+    assert file_rows == rows
 
 
 def test_cli_export_errors_do_not_mix_with_exported_data(tmp_path):
